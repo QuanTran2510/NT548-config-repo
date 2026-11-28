@@ -13,7 +13,7 @@ data:
       ],
       "timezone": "browser",
       "schemaVersion": 39,
-      "version": 2,
+      "version": 4,
       "refresh": "30s",
       "time": {
         "from": "now-3h",
@@ -360,8 +360,8 @@ data:
         {
           "id": 8,
           "type": "timeseries",
-          "title": "Cluster: running pods per site",
-          "description": "Service pods really scheduled, grouped by the node label region",
+          "title": "Actual: Ready pods per site",
+          "description": "Pods with condition Ready=true in every service namespace, grouped by the node's region label (real cluster state)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -378,7 +378,7 @@ data:
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "count by (label_region) (kube_pod_info{namespace=~\"realtime-chat|web-api|analytics\"} * on(node) group_left(label_region) kube_node_labels)",
+              "expr": "count by (label_region) ((kube_pod_status_ready{condition=\"true\",namespace!~\"$exclude_ns\"} * on(namespace,pod) group_left(node) kube_pod_info) * on(node) group_left(label_region) kube_node_labels)",
               "legendFormat": "{{label_region}}",
               "refId": "A",
               "instant": false
@@ -408,7 +408,7 @@ data:
         {
           "id": 9,
           "type": "timeseries",
-          "title": "Cluster: replicas desired vs available",
+          "title": "Actual: replicas desired vs available",
           "description": "What ArgoCD applied vs what is actually running",
           "datasource": {
             "type": "prometheus",
@@ -426,7 +426,7 @@ data:
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "sum(kube_deployment_spec_replicas{namespace=~\"realtime-chat|web-api|analytics\"})",
+              "expr": "sum(kube_deployment_spec_replicas{namespace!~\"$exclude_ns\"})",
               "legendFormat": "desired",
               "refId": "A",
               "instant": false
@@ -436,7 +436,7 @@ data:
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "sum(kube_deployment_status_replicas_available{namespace=~\"realtime-chat|web-api|analytics\"})",
+              "expr": "sum(kube_deployment_status_replicas_available{namespace!~\"$exclude_ns\"})",
               "legendFormat": "available",
               "refId": "B",
               "instant": false
@@ -705,10 +705,567 @@ data:
               "mode": "multi"
             }
           }
+        },
+        {
+          "id": 15,
+          "type": "stat",
+          "title": "Actual: node cost",
+          "description": "USD/h = real Ready nodes per site x model price per site. Real node count, model price (not an AWS bill).",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 42,
+            "w": 6,
+            "h": 4
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "sum(sum by (label_region) (kube_node_labels * on(node) kube_node_status_condition{condition=\"Ready\",status=\"true\"}) * on(label_region) max by (label_region) (label_replace(placement_node_price_dollars_per_hour, \"label_region\", \"$1\", \"site\", \"(.*)\")))",
+              "legendFormat": "",
+              "refId": "A",
+              "instant": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "currencyUSD",
+              "decimals": 4
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "area",
+            "textMode": "auto"
+          }
+        },
+        {
+          "id": 16,
+          "type": "stat",
+          "title": "Cost drift (actual - plan)",
+          "description": "Positive: the cluster runs more node cost than the last plan.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "x": 6,
+            "y": 42,
+            "w": 6,
+            "h": 4
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "sum(sum by (label_region) (kube_node_labels * on(node) kube_node_status_condition{condition=\"Ready\",status=\"true\"}) * on(label_region) max by (label_region) (label_replace(placement_node_price_dollars_per_hour, \"label_region\", \"$1\", \"site\", \"(.*)\"))) - on() max(placement_cost_dollars_per_hour)",
+              "legendFormat": "",
+              "refId": "A",
+              "instant": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "currencyUSD",
+              "decimals": 4
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "area",
+            "textMode": "auto"
+          }
+        },
+        {
+          "id": 17,
+          "type": "timeseries",
+          "title": "Nodes per site: plan vs actual",
+          "description": "Plan = optimiser output; actual = Ready nodes with that region label.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 46,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "sum by (site) (placement_nodes)",
+              "legendFormat": "plan {{site}}",
+              "refId": "A",
+              "instant": false
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "sum by (label_region) (kube_node_labels * on(node) kube_node_status_condition{condition=\"Ready\",status=\"true\"})",
+              "legendFormat": "actual {{label_region}}",
+              "refId": "B",
+              "instant": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 10,
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom"
+            },
+            "tooltip": {
+              "mode": "multi"
+            }
+          }
+        },
+        {
+          "id": 18,
+          "type": "timeseries",
+          "title": "Pod drift per service/site (plan - Ready)",
+          "description": "> 0: plan wants more Pods than are Ready; < 0: more Ready than planned. 0 = cluster matches the plan.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 46,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "sum by (service, site) (placement_pods) - on(service, site) (sum by (service, site) (label_replace(label_replace((kube_pod_status_ready{condition=\"true\",namespace!~\"$exclude_ns\"} * on(namespace,pod) group_left(node) kube_pod_info) * on(node) group_left(label_region) kube_node_labels, \"service\", \"$1\", \"namespace\", \"(.*)\"), \"site\", \"$1\", \"label_region\", \"(.*)\")) or (sum by (service, site) (placement_pods) * 0))",
+              "legendFormat": "{{service}} / {{site}}",
+              "refId": "A",
+              "instant": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 10,
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom"
+            },
+            "tooltip": {
+              "mode": "multi"
+            }
+          }
+        },
+        {
+          "id": 19,
+          "type": "timeseries",
+          "title": "RAM requested per site: plan vs actual",
+          "description": "plan = Pods + reserved (model); actual = sum of memory requests of every running Pod on that site's nodes.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 54,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "placement_memory_used_mi * 1048576",
+              "legendFormat": "plan {{site}}",
+              "refId": "A",
+              "instant": false
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "sum by (label_region) ((sum by (node) (kube_pod_container_resource_requests{resource=\"memory\"})) * on(node) group_left(label_region) kube_node_labels)",
+              "legendFormat": "actual {{label_region}}",
+              "refId": "B",
+              "instant": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 10,
+                "showPoints": "never"
+              },
+              "unit": "bytes"
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom"
+            },
+            "tooltip": {
+              "mode": "multi"
+            }
+          }
+        },
+        {
+          "id": 20,
+          "type": "timeseries",
+          "title": "RAM per node: model vs real allocatable",
+          "description": "Model assumes node_mem_mi per node; real = kubelet allocatable averaged per node. A gap means data.py needs recalibration.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 54,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "placement_node_memory_model_mi * 1048576",
+              "legendFormat": "model {{site}}",
+              "refId": "A",
+              "instant": false
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "avg by (label_region) (kube_node_status_allocatable{resource=\"memory\"} * on(node) group_left(label_region) kube_node_labels)",
+              "legendFormat": "real {{label_region}}",
+              "refId": "B",
+              "instant": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 10,
+                "showPoints": "never"
+              },
+              "unit": "bytes"
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom"
+            },
+            "tooltip": {
+              "mode": "multi"
+            }
+          }
+        },
+        {
+          "id": 21,
+          "type": "stat",
+          "title": "Pods not Ready (service namespaces)",
+          "description": "Includes Pending and CrashLoopBackOff pods: scheduler OK does not mean app OK.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 42,
+            "w": 6,
+            "h": 4
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "sum(kube_pod_status_ready{condition=\"false\",namespace!~\"$exclude_ns\"}) or vector(0)",
+              "legendFormat": "",
+              "refId": "A",
+              "instant": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "decimals": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "area",
+            "textMode": "auto"
+          }
+        },
+        {
+          "id": 22,
+          "type": "stat",
+          "title": "Services in plan",
+          "description": "Built-in + services onboarded through the portal (config-repo catalog). Rises when a new service is onboarded and the optimiser re-plans.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "x": 18,
+            "y": 42,
+            "w": 6,
+            "h": 4
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "count(placement_service_slo_ms)",
+              "legendFormat": "",
+              "refId": "A",
+              "instant": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "decimals": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "area",
+            "textMode": "auto"
+          }
+        },
+        {
+          "id": 23,
+          "type": "table",
+          "title": "Services: model inputs, plan and actual",
+          "description": "One row per service of the plan (built-in and catalog). Plan pods = optimiser; Ready pods = real cluster; SLO/capacity/RAM/demand = model inputs from the catalog, not measurements.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 62,
+            "w": 24,
+            "h": 9
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "sum by (service) (placement_pods)",
+              "refId": "A",
+              "instant": true,
+              "range": false,
+              "format": "table"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "sum by (service) (label_replace((kube_pod_status_ready{condition=\"true\",namespace!~\"$exclude_ns\"} * on(namespace,pod) group_left(node) kube_pod_info) * on(node) group_left(label_region) kube_node_labels, \"service\", \"$1\", \"namespace\", \"(.*)\"))",
+              "refId": "B",
+              "instant": true,
+              "range": false,
+              "format": "table"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "max by (service) (placement_service_slo_ms)",
+              "refId": "C",
+              "instant": true,
+              "range": false,
+              "format": "table"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "max by (service) (placement_service_capacity_rps)",
+              "refId": "D",
+              "instant": true,
+              "range": false,
+              "format": "table"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "max by (service) (placement_pod_memory_request_mi)",
+              "refId": "E",
+              "instant": true,
+              "range": false,
+              "format": "table"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "sum by (service) (placement_service_demand_rps)",
+              "refId": "F",
+              "instant": true,
+              "range": false,
+              "format": "table"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "max by (service) (placement_service_min_replicas)",
+              "refId": "G",
+              "instant": true,
+              "range": false,
+              "format": "table"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "align": "auto"
+              },
+              "decimals": 1
+            },
+            "overrides": []
+          },
+          "options": {
+            "showHeader": true,
+            "sortBy": [
+              {
+                "displayName": "service",
+                "desc": false
+              }
+            ]
+          },
+          "transformations": [
+            {
+              "id": "merge",
+              "options": {}
+            },
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true
+                },
+                "indexByName": {
+                  "service": 0
+                },
+                "renameByName": {
+                  "Value #A": "Plan pods",
+                  "Value #B": "Ready pods",
+                  "Value #C": "SLO (ms)",
+                  "Value #D": "Capacity/pod (req/s)",
+                  "Value #E": "RAM/pod (MiB)",
+                  "Value #F": "Demand (req/s)",
+                  "Value #G": "Min replicas"
+                }
+              }
+            }
+          ]
         }
       ],
       "templating": {
-        "list": []
+        "list": [
+          {
+            "type": "constant",
+            "name": "exclude_ns",
+            "hide": 2,
+            "label": "exclude_ns",
+            "query": "kube-system|kube-public|kube-node-lease|default|monitoring|argocd|placement-optimiser|nt548-.*",
+            "current": {
+              "text": "",
+              "value": "kube-system|kube-public|kube-node-lease|default|monitoring|argocd|placement-optimiser|nt548-.*"
+            }
+          }
+        ]
       },
       "annotations": {
         "list": []
